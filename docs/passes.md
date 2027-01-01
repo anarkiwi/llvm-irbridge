@@ -26,3 +26,9 @@ Use `MLIR.nest("func.func", *steps)` or `LLVM.nest("loop", *steps)` for explicit
 `record(directory)` captures calls to `Toolchain.run`, `invoke(prefix, argv, data)` and `stream(prefix, stages, data)` within the current context. Each numbered directory stores input, command.json, stdout, stderr and result.json with status and wall time in nanoseconds. Choose a fresh directory. A recording materializes each pipe boundary. Normal execution streams the pipe in one shell. Enabling native reports adds timing and IR dumps to mlir-opt and opt diagnostics. Use `flags={"helper": ("--trace",)}` to opt a custom executable into tracing.
 
 Only record self-contained stdin/stdout commands. Use a trusted directory with restricted access. Captures contain complete IR and command arguments. Replaying a trusted stage executes the saved command without extra tracing flags. The executable, environment and any files it references must still be available. `replay(path, prefix=...)` can select another invocation prefix.
+
+## Scalar GVN
+
+Use `LLVM.function(GVN.scalar_only())` to eliminate redundant scalar expressions while retaining loads and disabling partial redundancy elimination. Run it via `Pipeline.run` or supply all of `Pipeline.arguments(major)` to opt. Hosts embedding LLVM can unpack `text, options = pipeline.compile(major)` and process the command-line options before passing the text to PassBuilder. Include every option when replaying a stage.
+
+LLVM 23 [selects one memory analysis whenever a textual backend option is present](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/llvm/lib/Passes/PassBuilder.cpp#L1335-L1342). Scalar GVN therefore leaves both backend names out of its text and disables both process defaults. The options affect other unqualified GVN invocations in that process. Keep pipelines requiring different defaults in separate invocations. A standalone flag would lose the options, so `flag()` and `render()` reject that case.

@@ -41,12 +41,26 @@ class Pass:
 class GVN:
     scalar_pre: bool = True
     load_pre: bool = True
-    memdep: bool = True
+    memdep: bool | None = True
 
-    def render(self, tool, major):
+    @classmethod
+    def scalar_only(cls):
+        """Disable PRE and both sources of load forwarding."""
+        return cls(scalar_pre=False, load_pre=False, memdep=None)
+
+    def render(self, tool, major, *, options=None):
         if tool != "opt" or major is None:
             raise ValueError("GVN requires an LLVM major and opt pipeline")
-        return gvn(major, scalar_pre=self.scalar_pre, load_pre=self.load_pre, memdep=self.memdep)
+        memdep = self.memdep
+        if memdep is None:
+            if major < 23:
+                memdep = False
+            else:
+                # LLVM 23's textual options select mutually exclusive memory backends.
+                if options is None:
+                    raise ValueError("scalar GVN needs process options, use compile()")
+                options.extend(("-enable-gvn-memdep=false", "-enable-gvn-memoryssa=false"))
+        return gvn(major, scalar_pre=self.scalar_pre, load_pre=self.load_pre, memdep=memdep)
 
 
 @dataclass(frozen=True)
@@ -57,14 +71,22 @@ class Pipeline:
     anchor: str
     steps: tuple
 
-    def render(self, major=None):
+    def compile(self, major):
+        """Return native pipeline text and the process options it also requires."""
+        options = []
+        text = self.render(major, options=options)
+        return text, tuple(dict.fromkeys(options))
+
+    def render(self, major=None, *, options=None):
         def step(item):
             if isinstance(item, str):
                 return item
             if isinstance(item, Pipeline):
                 if item.tool != self.tool:
                     raise ValueError("cannot nest different pass managers")
-                return item.render(major)
+                return item.render(major, options=options)
+            if isinstance(item, GVN):
+                return item.render(self.tool, major, options=options)
             return item.render(self.tool, major)
 
         body = ",".join(map(step, self.steps))
@@ -80,17 +102,28 @@ class Pipeline:
             raise ValueError("expected flat MLIR module passes")
         return tuple("--" + step for step in self.steps)
 
-    def flag(self, major=None):
+    def _flag(self, text):
         option = "--pass-pipeline=" if self.tool == "mlir-opt" else "-passes="
-        return option + self.render(major)
+        return option + text
+
+    def flag(self, major=None):
+        return self._flag(self.render(major))
+
+    def arguments(self, major):
+        text, options = self.compile(major)
+        return (self._flag(text), *options)
 
     def fingerprint(self, toolchain):
         """Identify both the actual compiler and the ordered, versioned pipeline."""
-        identity = [toolchain.manifest()["fingerprint"], self.tool, self.flag(toolchain.major)]
+        identity = [
+            toolchain.manifest()["fingerprint"],
+            self.tool,
+            *self.arguments(toolchain.major),
+        ]
         return sha256(json.dumps(identity).encode()).hexdigest()
 
     def run(self, toolchain, data, *, args=(), **options):
-        return toolchain.run(self.tool, [self.flag(toolchain.major), *args], data, **options)
+        return toolchain.run(self.tool, [*self.arguments(toolchain.major), *args], data, **options)
 
     def validate(self, toolchain, sample=None):
         """Execute the pipeline on a minimal or caller-supplied witness."""

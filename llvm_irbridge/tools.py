@@ -57,7 +57,13 @@ def gvn(major, *, scalar_pre=True, load_pre=True, memdep=True):
         ("load-pre", load_pre),
         ("memdep", memdep),
     )
-    return "gvn<" + ";".join(name if enabled else "no-" + name for name, enabled in options) + ">"
+    return (
+        "gvn<"
+        + ";".join(
+            name if enabled else "no-" + name for name, enabled in options if enabled is not None
+        )
+        + ">"
+    )
 
 
 def _executable(name, major, directory):
