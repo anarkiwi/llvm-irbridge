@@ -172,16 +172,21 @@ bool answer(const llvm::json::Object &Request, std::string Text,
   Block Top;
   if (failed(parseSourceFile(Sources, &Top, Config)))
     return false;
-  if (!llvm::hasSingleElement(Top)) {
+  bool Implicit = Request.getBoolean("module").value_or(false);
+  if (!Implicit && !llvm::hasSingleElement(Top)) {
     ErrorStream << "expected one top-level operation";
     return false;
   }
   // Values are named within a module, so any other operation is put in one.
   OwningOpRef<ModuleOp> Module;
-  bool Wrapped = !isa<ModuleOp>(Top.front());
-  if (Wrapped) {
+  bool Added = !llvm::hasSingleElement(Top) || !isa<ModuleOp>(Top.front());
+  bool Wrapped = Added && !Implicit;
+  if (Added) {
     Module = ModuleOp::create(UnknownLoc::get(&Context));
-    Top.front().moveBefore(Module->getBody(), Module->getBody()->end());
+    auto &Body = Module->getBody()->getOperations();
+    Body.splice(Body.end(), Top.getOperations());
+    if (Implicit && Config.shouldVerifyAfterParse() && failed(verify(*Module)))
+      return false;
   } else {
     Module = cast<ModuleOp>(Top.front());
     Top.front().remove();

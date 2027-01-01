@@ -43,3 +43,12 @@ def test_dead_reader_is_replaced(monkeypatch):
         reader.read("module {}")
     monkeypatch.delenv("IRBRIDGE_READ")
     assert ir.parse("module {}").name == "builtin.module"
+
+
+def test_implicit_module():
+    top = ir.parse("func.func private @f()\nfunc.func private @g()", module=True)
+    assert top.name == "builtin.module"
+    assert [op.prop("sym_name") for op in top.regions[0][0].ops] == ["f", "g"]
+    assert ir.parse("module @m {}", module=True).prop("sym_name") == "m"
+    with pytest.raises(reader.ReadError, match="redefinition"):
+        ir.parse("func.func private @f()\nfunc.func private @f()", module=True)

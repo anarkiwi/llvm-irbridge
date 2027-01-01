@@ -59,14 +59,17 @@ def _reader(command, _pid):
     return _Reader(command)
 
 
-def read(text, *, prefix=(), pipeline=None, unregistered=False, verify=True):
+# Each keyword is one of the reader's options.
+# pylint: disable-next=too-many-arguments
+def read(text, *, prefix=(), pipeline=None, module=False, unregistered=False, verify=True):
     """``(operation, strings)``: the rows of the module MLIR reads in ``text``, after the
     optional textual pass ``pipeline``, their strings by number.
 
+    ``module`` puts operations outside a module in one, as ``mlir-opt`` does.
     ``prefix`` is the command the reader runs under. ``$IRBRIDGE_READ`` names another binary.
     """
     command = (*prefix, READER if prefix else os.environ.get("IRBRIDGE_READ", READER))
-    options = {"unregistered": unregistered, "verify": verify}
+    options = {"module": module, "unregistered": unregistered, "verify": verify}
     if pipeline is not None:
         options["pipeline"] = pipeline
     return _reader(command, os.getpid()).ask(text, **options)
