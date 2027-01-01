@@ -6,12 +6,13 @@ import os
 import subprocess
 import sys
 
+from .passes import inventory
 from .tools import Toolchain
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="irbridge", description=__doc__)
-    parser.add_argument("action", choices=("resolve", "run"))
+    parser.add_argument("action", choices=("resolve", "run", "inventory"))
     parser.add_argument("--major", type=int)
     parser.add_argument("--directory")
     parser.add_argument("--tool", action="append", default=[])
@@ -32,6 +33,13 @@ def main(argv=None):
         chain = Toolchain.resolve(
             tools, major=opts.major, directory=opts.directory, plugins=opts.plugin
         )
+        if opts.action == "inventory":
+            print(
+                json.dumps(
+                    {name: inventory(chain, name) for name in tools}, default=sorted, sort_keys=True
+                )
+            )
+            return 0
         if command:
             if command[0] not in chain.tools:
                 parser.error(f"unresolved command {command[0]}")
