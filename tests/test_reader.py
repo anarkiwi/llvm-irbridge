@@ -52,3 +52,13 @@ def test_implicit_module():
     assert ir.parse("module @m {}", module=True).prop("sym_name") == "m"
     with pytest.raises(reader.ReadError, match="redefinition"):
         ir.parse("func.func private @f()\nfunc.func private @f()", module=True)
+
+
+def test_passes_treat_dialects_as_mlir_opt_does():
+    text = """func.func private @one() -> i8 { %x = arith.constant 1 : i8 return %x : i8 }
+func.func @f() -> i8 { %x = func.call @one() : () -> i8 return %x : i8 }"""
+    text = text.replace("{ ", "{\n").replace("8 return", "8\nreturn").replace("8 }", "8\n}")
+    top = ir.parse(text, module=True, pipeline="builtin.module(inline,symbol-dce)")
+    assert [op.name for op in top.walk()][1:] == ["func.func", "arith.constant", "func.return"]
+    vector = "func.func private @v(vector<4xi8>, !emitc.ptr<i8>)"
+    assert ir.parse(vector, unregistered=False).prop("sym_name") == "v"

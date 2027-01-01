@@ -7,7 +7,7 @@ Values and blocks get the names MLIR prints, such as `%0`, `%arg0` and `bb1`,
 and attribute dictionaries its order.
 
 `module=True` puts operations outside a module in one, as `mlir-opt` does.
-Operations of unknown dialects are read unless `unregistered=False`.
+All of MLIR's dialects are known. Operations of others are read unless `unregistered=False`.
 `verify=False` skips the verifier. `pipeline="builtin.module(canonicalize,cse)"`
 first runs MLIR's general transformation passes. Use `mlir-opt` for passes of a
 dialect or a plugin.
