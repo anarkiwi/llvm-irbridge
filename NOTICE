@@ -1,0 +1,5 @@
+llvm-irbridge
+
+The generic MLIR reader, control-flow and SSA utilities are adapted from
+deity-informant-emitc (3e91312) and deity-informant (b86e63c), published
+by anarkiwi under the Apache License, Version 2.0.
