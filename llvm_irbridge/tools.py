@@ -7,11 +7,21 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
 import shutil
-import subprocess
 from tempfile import TemporaryDirectory
-from time import perf_counter_ns
+
+from .record import execute, invoke, pipeline
+
+__all__ = [
+    "Toolchain",
+    "execute",
+    "pipeline",
+    "gvn",
+    "PRINT",
+    "split_input",
+    "pass_pipeline",
+    "lower_c",
+]
 
 PRINT = (
     "--mlir-print-op-generic",
@@ -19,28 +29,6 @@ PRINT = (
     "--mlir-print-local-scope",
     "--mlir-print-elementsattrs-with-hex-if-larger=-1",
 )
-
-
-def execute(argv, data="", *, timeout=120, cwd=None):
-    """Run one stage, preserving binary input, diagnostics and elapsed time."""
-    start = perf_counter_ns()
-    result = subprocess.run(
-        argv,
-        input=data,
-        text=isinstance(data, str),
-        capture_output=True,
-        timeout=timeout,
-        cwd=cwd,
-        check=False,
-    )
-    result.elapsed_ns = perf_counter_ns() - start
-    result.check_returncode()
-    return result
-
-
-def pipeline(stages):
-    """A streaming pipeline for a single invocation, including inside a container."""
-    return ["bash", "-o", "pipefail", "-c", " | ".join(map(shlex.join, stages))]
 
 
 def split_input(argv, modules, *, timeout=120):
@@ -148,7 +136,8 @@ class Toolchain:
         ]
 
     def run(self, tool, args=(), data="", **options):
-        return execute(self.command(tool, *args), data, **options)
+        cmd = self.command(tool, *args)
+        return invoke(self.prefix, cmd[len(self.prefix) :], data, **options)
 
     def read(self, text, *, passes=(), op_type=None, **options):
         """Run verification and optional passes, then read verified generic assembly."""

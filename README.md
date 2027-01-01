@@ -16,4 +16,4 @@ module = tools.read("func.func @f() { return }")
 print(ir.generic(module))
 ```
 
-[IR operations and SSA](docs/ir.md) · [Toolchains and compatibility](docs/toolchains.md)
+[Pass management](docs/passes.md) · [IR operations and SSA](docs/ir.md) · [Toolchains and compatibility](docs/toolchains.md)
