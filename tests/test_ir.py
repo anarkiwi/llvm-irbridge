@@ -111,7 +111,7 @@ def test_ssa_index():
     blocks = ir.parse(BRANCHES).regions[0]
     entry, loop, _, _ = blocks
     index = ir.Values(blocks)
-    ext, switch, cond, jump, end = index.walk()
+    ext, switch, cond, jump, end = list(index.walk())
     assert index.defs == {"%wide": ext}
     assert index.types["%i"] == "i8" and index.types["%wide"] == "i8"
     assert index.arg_block["%i"] is loop
