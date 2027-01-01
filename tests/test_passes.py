@@ -99,3 +99,20 @@ def test_failed_stage(tmp_path):
     assert json.loads((tmp_path / "0/result.json").read_text())["status"] != 0
     with pytest.raises(subprocess.CalledProcessError):
         replay(tmp_path / "0", prefix=[])
+
+
+def test_scalar_gvn_preserves_loads():
+    chain = Toolchain.resolve(["opt"])
+    source = """define i8 @read(ptr %p) {
+        store i8 42, ptr %p
+        %x = load i8, ptr %p
+        %y = add i8 %x, 0
+        ret i8 %y
+    }"""
+    scalar = LLVM.module(LLVM.function(GVN.scalar_only()))
+    output = scalar.run(chain, source, args=["-S"]).stdout
+    assert "load i8" in output and "add i8" not in output
+    assert "ret i8 42" in LLVM.function(GVN()).run(chain, source, args=["-S"]).stdout
+    with pytest.raises(ValueError, match="process options"):
+        scalar.flag(23)
+    assert "no-memdep" in scalar.flag(22)
