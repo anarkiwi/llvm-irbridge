@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {python: "3.12", llvm: "22"}
+          - {python: "3.13", llvm: "23"}
+    env:
+      IMAGE: irbridge:${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          build-args: |
+            PYTHON_VERSION=${{ matrix.python }}
+            LLVM_VERSION=${{ matrix.llvm }}
+          tags: ${{ env.IMAGE }}
+          load: true
+          cache-from: type=gha,scope=irbridge-${{ matrix.python }}
+          cache-to: type=gha,scope=irbridge-${{ matrix.python }},mode=max
+      - name: Check formatting and lint
+        run: |
+          docker run --rm --network none -w /src "$IMAGE" black --check llvm_irbridge tests
+          docker run --rm --network none -w /src "$IMAGE" pylint llvm_irbridge tests
+      - name: Check duplicate behaviour
+        run: docker run --rm --network none -w /src "$IMAGE" pysayme check --behaviour
+      - name: Test installed wheel
+        run: |
+          docker run --rm --network none "$IMAGE" irbridge --help
+          docker run --rm --network none "$IMAGE"
+      - name: Collect release distributions
+        if: github.event_name == 'release' && matrix.python == '3.12'
+        run: |
+          container=$(docker create "$IMAGE")
+          trap 'docker rm "$container"' EXIT
+          docker cp "$container:/dist" dist
+          version=$(docker run --rm --network none "$IMAGE" python -c 'from importlib.metadata import version; print(version("llvm-irbridge"))')
+          test "$GITHUB_REF_NAME" = "v$version"
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'release' && matrix.python == '3.12'
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
