@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from itertools import count
 import json
 from pathlib import Path
-import re
 import subprocess
 import shlex
 from time import perf_counter_ns
@@ -53,7 +52,9 @@ class _Recording:
         stage = self.directory / str(next(self.stages))
         stage.mkdir()
         _write(stage / "input", data)
-        name = re.sub(r"-\d+$", "", Path(argv[0]).name)
+        name, _, major = Path(argv[0]).name.rpartition("-")
+        if not major.isdecimal():
+            name = Path(argv[0]).name
         extra = self.flags.get(name, ())
         command = [*prefix, *argv, *extra]
         info = {

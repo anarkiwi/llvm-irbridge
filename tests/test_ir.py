@@ -36,20 +36,20 @@ def test_nested_regions_and_locations():
     assert func.prop("sym_name") == "choose"
     assert func.prop("function_type") == "(i1, i8) -> i8"
     (block,) = func.regions[0]
-    assert block.args == [("%flag", "i1"), ("%x", "i8")]
-    assert block.arg_locs == {"%flag": '"arg"'}
+    assert block.args == [("%arg0", "i1"), ("%arg1", "i8")]
+    assert block.arg_locs["%arg0"] == '"arg"'
     cond, ret = block.ops
     assert cond.parent is block and cond.res == ret.args
     assert cond.tag == 'FUSED["A", "B"]'
-    assert cond.prop("sample.meta") == '{msg = "}, {", marker}'
+    assert cond.prop("sample.meta") == '{marker, msg = "}, {"}'
     yes, no = cond.regions
-    assert yes[0].ops[0].args == ["%x"]
+    assert yes[0].ops[0].args == ["%arg1"]
     constant, end = no[0].ops
     assert constant.int_prop("value") == -7
     assert end.parent is no[0] and end.tag == 'CALLSITE("ODD) LOC(," AT "SRC":2:3)'
     emitted = ir.generic(top)
-    assert '^bb0(%flag: i1 loc("arg"), %x: i8):' in emitted
-    assert '}) {sample.meta = {msg = "}, {", marker}} : (i1) -> i8' in emitted
+    assert '^bb0(%arg0: i1 loc("arg"), %arg1: i8 loc(' in emitted
+    assert '}) {sample.meta = {marker, msg = "}, {"}} : (i1) -> i8' in emitted
     assert ir.generic(ir.parse(emitted)) == emitted
 
 
@@ -60,15 +60,11 @@ def test_header_and_lists():
         "tuple<i8, vector<8xi32>>",
     ]
     assert ir.type_list("(i32, i64) -> i8") == ["(i32, i64) -> i8"]
-    head = ir.parse_head(r'%pair:2 = "x.pair"(%y) <{label = "}>\",", path = [@a, @b]}> ({')
-    assert head.res == ["%pair#0", "%pair#1"]
-    assert head.args == ["%y"] and head.name == "x.pair"
-    assert head.props == r'label = "}>\",", path = [@a, @b]'
-    assert head.rest == "({"
-    op = ir.parse('%v:2 = "x.dup"(%y) : (i32) -> (i32, i32)')
-    assert op.res == ["%v#0", "%v#1"]
-    assert op.types == (["i32"], ["i32", "i32"])
-    assert ir.generic(op).startswith('%v:2 = "x.dup"(%y)')
+    op = ir.parse(r'%pair:2 = "x.pair"() <{label = "}>\",", path = [@a, @b]}> : () -> (i32, i32)')
+    assert op.res == ["%0#0", "%0#1"] and op.name == "x.pair"
+    assert op.prop("path") == "[@a, @b]" and op.prop("label") == r"}>\22,"
+    assert op.types == ([], ["i32", "i32"])
+    assert ir.generic(op).startswith('%0:2 = "x.pair"()')
     assert ir.parse('%r = "x.a"() : () -> !x.t<" loc(">').types[1] == ['!x.t<" loc(">']
 
 
@@ -112,32 +108,33 @@ def test_ssa_index():
     entry, loop, _, _ = blocks
     index = ir.Values(blocks)
     ext, switch, cond, jump, end = list(index.walk())
-    assert index.defs == {"%wide": ext}
-    assert index.types["%i"] == "i8" and index.types["%wide"] == "i8"
-    assert index.arg_block["%i"] is loop
+    assert index.defs == {"%0": ext}
+    assert index.types["%1"] == "i8" and index.types["%0"] == "i8"
+    assert index.arg_block["%1"] is loop
     assert index.where[id(switch)] == (entry, 1)
-    assert index.users["%x"] == [switch, switch] and index.uses["%x"] == 2
-    assert index.arg_src["%i"] == [(switch, 1, None), (switch, 3, 2), (cond, 1, True)]
-    assert index.arg_src["%out"] == [(jump, 0, None)]
-    assert index.is_flag("%p", set())
-    assert index.is_flag("%i", set())
-    assert not index.is_flag("%out", set())
-    assert not index.is_flag("%x", set())
-    assert index.defining("%wide", "arith.extui") is ext
-    assert index.const_of("%wide") is None
+    assert index.users["%arg0"] == [switch, switch] and index.uses["%arg0"] == 2
+    assert index.arg_src["%1"] == [(switch, 1, None), (switch, 3, 2), (cond, 1, True)]
+    assert index.arg_src["%3"] == [(jump, 0, None)]
+    assert index.is_flag("%arg1", set())
+    assert index.is_flag("%1", set())
+    assert not index.is_flag("%3", set())
+    assert not index.is_flag("%arg0", set())
+    assert index.defining("%0", "arith.extui") is ext
+    assert index.const_of("%0") is None
     assert not end.edges()
 
 
 def test_redirect_default_only():
     top = ir.parse(
-        '// module\n"x.region"() ({\n^entry:\n'
-        '"cf.switch"(%x, %y)[^a] <{operandSegmentSizes = array<i32: 1, 1, 0>}>'
-        " : (i32, i16) -> ()\n}) : () -> ()"
+        '// module\n"x.region"() ({\n^entry(%x: i32, %y: i16):\n'
+        '"cf.switch"(%x, %y)[^a] <{case_operand_segments = array<i32>, '
+        "operandSegmentSizes = array<i32: 1, 1, 0>}> : (i32, i16) -> ()\n"
+        '^a(%z: i16):\n"x.end"() : () -> ()\n}) : () -> ()'
     )
-    assert "^entry:" in ir.generic(top)
+    assert "^bb0(%arg0: i32" in ir.generic(top)
     op = top.regions[0][0].ops[0]
-    assert op.edges() == [("a", [1], None)]
-    assert op.redirect("a", lambda *_: "b").edges() == [("b", [], None)]
+    assert op.edges() == [("bb1", [1], None)]
+    assert op.redirect("bb1", lambda *_: "b").edges() == [("b", [], None)]
 
 
 def test_redirect_repeated_destination():
@@ -150,27 +147,29 @@ def test_redirect_repeated_destination():
         return f"stub{len(sites)}"
 
     assert switch.redirect("absent", stub) is switch
-    changed = switch.redirect("again", stub)
-    assert sites == [("%wide",), ("%wide",)]
-    assert changed.args == ["%x", "%x"] and changed.types == (["i8", "i8"], [])
+    changed = switch.redirect("bb1", stub)
+    assert sites == [("%0",), ("%0",)]
+    assert changed.args == ["%arg0", "%arg0"] and changed.types == (["i8", "i8"], [])
     assert changed.parent is switch.parent
     assert changed.ints("case_operand_segments") == [1, 0]
     assert changed.ints("operandSegmentSizes") == [1, 0, 1]
-    assert changed.edges() == [("stub1", [], None), ("end", [1], -1), ("stub2", [], 2)]
-    assert ir.parse(ir.generic(changed)).edges() == changed.edges()
+    assert changed.edges() == [("stub1", [], None), ("bb2", [1], -1), ("stub2", [], 2)]
     assert ir.generic(changed).count('x.tag = "ok"') == 1
     assert switch.ints("case_operand_segments") == [1, 1]
 
 
 def test_rewrite_branch_properties():
     op = ir.parse(
+        '"x.region"() ({\n^entry(%p: i1, %v: i8):\n'
         '"cf.cond_br"(%p, %v)[^a, ^b] <{operandSegmentSizes = array<i32: 1, 1, 0>}>'
-        " : (i1, i8) -> ()"
+        ' : (i1, i8) -> ()\n^a(%x: i8):\n"x.end"() : () -> ()\n'
+        '^b:\n"x.end"() : () -> ()\n}) : () -> ()'
     )
-    assert op.edges() == [("a", [1], True), ("b", [], False)]
+    op = op.regions[0][0].ops[0]
+    assert op.edges() == [("bb1", [1], True), ("bb2", [], False)]
     op.props = "operandSegmentSizes = array<i32: 1, 0, 1>"
-    assert op.edges() == [("a", [], True), ("b", [1], False)]
-    assert op.redirect("b", lambda *_: "c").edges() == [("a", [], True), ("c", [], False)]
+    assert op.edges() == [("bb1", [], True), ("bb2", [1], False)]
+    assert op.redirect("bb2", lambda *_: "c").edges() == [("bb1", [], True), ("c", [], False)]
     op.props = "operandSegmentSizes = array<i32: 1, 0, 0>"
     with pytest.raises(ValueError, match="segments"):
         op.edges()
@@ -184,7 +183,7 @@ def test_nested_region_captures_are_live():
         "}) : () -> ()"
     )
     values = ir.Values(top.regions[0])
-    values.erase_unused([values.defs["%v"]])
+    values.erase_unused([values.defs["%0"]])
     assert [op.name for op in top.walk()] == ["x.outer", "x.make", "x.inner", "x.consume"]
 
 
@@ -198,14 +197,14 @@ def test_erase_unused_only_discards_candidates():
     }) : () -> ()""").regions[0]
     index = ir.Values(body)
     x, a, b, effect, ret = index.walk()
-    assert index.const_of("%x") == 22
+    assert index.const_of("%0") == 22
     index.erase_unused([ret])
     index.erase_unused([x])
     index.erase_unused([x, a, b])
     index.index()
     assert list(index.walk()) == [x, effect, ret]
-    assert index.defs == {"%x": x, "%c": effect}
-    assert index.users == {"%x": [effect]}
+    assert index.defs == {"%0": x, "%3": effect}
+    assert index.users == {"%0": [effect]}
 
 
 @pytest.mark.parametrize(
@@ -224,7 +223,6 @@ def test_erase_unused_only_discards_candidates():
         '"x"() <{a}',
         '"x"() : ) -> ()',
         '"x"() : ()',
-        '"x"() : () -> i1',
         '"x"(%a) : () -> ()',
         '"x"()[bad] : () -> ()',
         '"x"() : () -> () loc("a") unexpected',

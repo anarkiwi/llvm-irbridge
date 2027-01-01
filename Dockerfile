@@ -13,6 +13,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && rm -rf /var/lib/apt/lists/*
 ENV PATH="/usr/lib/llvm-${LLVM_VERSION}/bin:${PATH}"
 
+FROM tools AS reader
+ARG LLVM_VERSION=22
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        g++ libmlir-${LLVM_VERSION}-dev llvm-${LLVM_VERSION}-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY llvm_irbridge/native /native
+RUN LLVM_CONFIG=llvm-config-${LLVM_VERSION} sh /native/build-reader.sh /irbridge-read
+
 FROM base AS build
 WORKDIR /src
 COPY pyproject.toml .
@@ -30,6 +38,7 @@ FROM tools AS test
 ENV PATH="/venv/bin:${PATH}" OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 COPY --from=build /venv /venv
 COPY --from=build /dist /dist
+COPY --from=reader /irbridge-read /usr/local/bin/
 WORKDIR /src
 COPY pyproject.toml .
 COPY llvm_irbridge llvm_irbridge
