@@ -1,16 +1,11 @@
 // Serve MLIR's own parser: each request is a JSON line and the text it gives
 // the size of, each answer a JSON line and the operation tree as interned JSON,
 // or the diagnostics.
-#include "mlir/Dialect/Arith/IR/Arith.h"
-#include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
-#include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
-#include "mlir/Dialect/MemRef/IR/MemRef.h"
-#include "mlir/Dialect/SCF/IR/SCF.h"
-#include "mlir/Dialect/UB/IR/UBOps.h"
 #include "mlir/IR/AsmState.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Verifier.h"
+#include "mlir/InitAllDialects.h"
+#include "mlir/InitAllExtensions.h"
 #include "mlir/Parser/Parser.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
@@ -211,9 +206,8 @@ bool answer(const llvm::json::Object &Request, std::string Text,
 
 int main() {
   DialectRegistry Registry;
-  Registry.insert<arith::ArithDialect, cf::ControlFlowDialect,
-                  func::FuncDialect, LLVM::LLVMDialect, memref::MemRefDialect,
-                  scf::SCFDialect, ub::UBDialect>();
+  registerAllDialects(Registry);
+  registerAllExtensions(Registry);
   registerTransformsPasses();
   std::ios::sync_with_stdio(false);
   for (std::string Line; std::getline(std::cin, Line);) {
