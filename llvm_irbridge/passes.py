@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from hashlib import sha256
 import json
-import re
+from itertools import takewhile
 
 from .tools import gvn
 
@@ -152,21 +152,45 @@ MLIR = _Manager("mlir-opt", "builtin.module", "func.func")
 LLVM = _Manager("opt", "", "function")
 
 
+def _sections(lines, indent):
+    """``(title, entries)`` of the lines past each title indented by ``indent``, up to another
+    or an option indented less. A description can wrap to any column."""
+    title, entries = None, []
+    for line in lines:
+        text = line.lstrip()
+        depth = len(line) - len(text)
+        heading = depth == indent and text[:1].isalnum()
+        if not heading and not (depth < indent and text.startswith("-")):
+            entries.append(line[indent + 2 :] if depth >= indent + 2 else "")
+            continue
+        if title:
+            yield title, entries
+        title, entries = text[:-1] if heading and text.endswith(":") else None, []
+    if title:
+        yield title, entries
+
+
+def _names(entries, prefix=""):
+    """The names that start the entries not indented further."""
+    found = (e.removeprefix(prefix) for e in entries if e.startswith(prefix) and e[:1].strip())
+    return frozenset(
+        "".join(takewhile(lambda c: c.isalnum() or c in "_.-", entry)) for entry in found
+    )
+
+
 def inventory(toolchain, tool):
     """Discover registered pass names by compiler section, including loaded plugins."""
     groups = {}
     if tool == "mlir-opt":
-        output = toolchain.run(tool, ["--help"]).stdout
-        for title, entries in re.findall(
-            r"^    (Passes|Pass Pipelines):\n([\s\S]*?)(?=^    [A-Za-z]|^  --|\Z)", output, re.M
-        ):
-            groups[title] = frozenset(re.findall(r"^      --([\w.-]+)", entries, re.M))
+        lines = toolchain.run(tool, ["--help"]).stdout.splitlines()
+        for title, entries in _sections(lines, 4):
+            if title in ("Passes", "Pass Pipelines"):
+                groups[title] = _names(entries, "--")
     elif tool == "opt":
-        output = toolchain.run(tool, ["--print-passes"]).stdout
-        for title, entries in re.findall(
-            r"^([^\s\n][^\n]*passes[^:\n]*):\n((?:^  .*\n)+)", output, re.M
-        ):
-            groups[title] = frozenset(re.findall(r"^  ([\w.-]+)", entries, re.M))
+        lines = toolchain.run(tool, ["--print-passes"]).stdout.splitlines()
+        for title, entries in _sections(lines, 0):
+            if "passes" in title:
+                groups[title] = _names(entries)
     if not groups:
         raise ValueError(f"no pass inventory for {tool}")
     return groups

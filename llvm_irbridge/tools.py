@@ -3,10 +3,10 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
+from itertools import takewhile
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 from tempfile import TemporaryDirectory
 
@@ -79,10 +79,18 @@ def _executable(name, major, directory):
 
 def _version(argv):
     banner = execute([*argv, "--version"]).stdout.strip()
-    match = re.search(r"(?:LLVM|clang|MLIR|LLD) version (\d+(?:\.\d+)*)", banner, re.I)
-    if not match:
-        raise ValueError(f"cannot identify {argv[-1]} from {banner!r}")
-    return match[1]
+    words = banner.split()
+    for name, label, version in zip(words, words[1:], words[2:]):
+        if name.lower() in ("llvm", "clang", "mlir", "lld") and label.lower() == "version":
+            numbers = list(takewhile(str.isdecimal, _digits(version).split(".")))
+            if numbers:
+                return ".".join(numbers)
+    raise ValueError(f"cannot identify {argv[-1]} from {banner!r}")
+
+
+def _digits(text):
+    """The leading digits and points."""
+    return "".join(takewhile(lambda c: c.isdecimal() or c == ".", text))
 
 
 def _digest(path):

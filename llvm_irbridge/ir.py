@@ -1,4 +1,4 @@
-"""A mutable operation tree for MLIR's line-oriented generic printer output."""
+"""A mutable operation tree of the IR MLIR's own parser reads."""
 
 from __future__ import annotations
 
@@ -6,36 +6,44 @@ from collections import Counter
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from math import prod
-import re
 from types import MappingProxyType
-from typing import NamedTuple
 
-_PREFIX = r'^\s*(?:(%[\w$.-]+)(?::(\d+))? = )?"([\w.$-]+)"\(([^)]*)\)(?:\[([^\]]*)\])?\s*'
-_HEAD = re.compile(_PREFIX + "(.*)$")
-OP_HEAD = re.compile(_PREFIX + r"(<\{.*?\}>)?\s*(.*)$")
-BLOCK_HEAD = re.compile(r"^\s*\^([\w$.-]+)(?:\((.*)\))?:\s*(?://.*)?$")
-_STRING = r'"(?:\\.|[^"\\])*"'
-_TOKEN = re.compile(_STRING + r'|->|[<({[\]})>,"]')
-_LOCATION = re.compile(_STRING + r"| loc\(")
+from .reader import read
+
 _PAIRS = {"(": ")", "[": "]", "<": ">", "{": "}"}
+_CLOSERS = frozenset(_PAIRS.values())
+_NESTING = frozenset('"').union(_PAIRS, _CLOSERS)
+
+
+def quoted(text, start=0):
+    """The end of the quoted string starting at ``start``."""
+    at = start + 1
+    while (end := text.find('"', at)) >= 0:
+        escape = text.find("\\", at, end)
+        if escape < 0:
+            return end + 1
+        at = escape + 2
+    raise ValueError(f"unclosed string in {text}")
 
 
 def _outer(text):
-    """Positions of outer commas and ends of balanced groups in printer output."""
-    ends = []
-    for match in _TOKEN.finditer(text):
-        token = match[0]
+    """Positions of outer commas and ends of balanced groups in printed IR."""
+    ends, at = [], 0
+    while at < len(text):
+        token = text[at]
+        if token == '"':
+            at = quoted(text, at)
+            continue
         if token in _PAIRS:
             ends.append(_PAIRS[token])
-        elif token in _PAIRS.values():
+        elif token in _CLOSERS and not (token == ">" and text[at - 1 : at] == "-"):
             if not ends or token != ends.pop():
                 raise ValueError(f"unmatched delimiter in {text}")
             if not ends:
-                yield match.start()
+                yield at
         elif token == "," and not ends:
-            yield match.start()
-        elif token == '"':
-            raise ValueError(f"unclosed string in {text}")
+            yield at
+        at += 1
     if ends:
         raise ValueError(f"unclosed group in {text}")
 
@@ -60,6 +68,11 @@ def type_list(text):
 
 def operands(text):
     """Split comma-separated operands, respecting nested groups and quoted names."""
+    if _NESTING.isdisjoint(text):
+        result = [part.strip() for part in text.split(",")]
+        if not result[-1]:
+            result.pop()
+        return result
     result, start = [], 0
     for i in _outer(text):
         if text[i] == ",":
@@ -131,8 +144,8 @@ class Op:
         elif value.startswith("dense<"):
             body, _, shape = value[6:].partition("> : ")
             if body and not body.startswith("["):
-                dims = re.findall(r"([0-9]+)x", shape)
-                return [_integer(body)] * prod(map(int, dims))
+                dims = shape.partition("<")[2].split("x")
+                return [_integer(body)] * prod(int(n) for n in dims if n.isdecimal())
             body = body.replace("[", "").replace("]", "")
         else:
             raise ValueError(f"expected integer elements, got {value}")
@@ -197,145 +210,44 @@ class Op:
         )
 
 
-def result_names(name, count):
-    """Expand a printed result group into the names used by operands."""
-    if name is None:
-        return []
-    if count is None:
-        return [name]
-    return [f"{name}#{i}" for i in range(int(count))]
-
-
-class Header(NamedTuple):
-    """Operation prefix and unconsumed text before regions, attributes and types."""
-
-    name: str
-    res: list[str]
-    args: list[str]
-    props: str
-    succs: list[str]
-    rest: str
-
-
-def parse_head(line):
-    """Read a generic operation's first line, including its property dictionary."""
-    head = _HEAD.fullmatch(line)
-    if not head:
-        raise ValueError(f"unsupported MLIR syntax {line}")
-    result, count, name, args, succs, rest = head.groups()
-    props = ""
-    if rest.startswith("<{"):
-        group, rest = _group(rest)
-        if not group.endswith("}"):
-            raise ValueError(f"invalid properties on {name}")
-        props = group[1:-1]
-    labels = []
-    for label in type_list(succs or ""):
-        if not label.startswith("^"):
-            raise ValueError(f"invalid successor {label}")
-        labels.append(label[1:])
-    return Header(name, result_names(result, count), type_list(args), props, labels, rest)
-
-
-def _location(text):
-    """Split off the terminal loc(...), ignoring quoted occurrences."""
-    if " loc(" in text:
-        for match in _LOCATION.finditer(text):
-            if match[0] == " loc(":
-                where, extra = _group(text[match.end() - 1 :])
-                if extra:
-                    raise ValueError(f"trailing location syntax {extra}")
-                return text[: match.start()], where
-    return text, ""
-
-
-def _block(line):
-    match = BLOCK_HEAD.fullmatch(line)
-    if not match:
-        raise ValueError(f"invalid block header {line}")
-    block = Block(match[1])
-    for arg in type_list(match[2] or ""):
-        name, typ = arg.split(":", 1)
-        text, where = _location(typ.strip())
-        block.args.append((name, text))
-        if where:
-            block.arg_locs[name] = where
-    return block
-
-
-def _finish(op_type, head, regions, tail, parent):
-    attrs = ""
-    if tail.startswith("{"):
-        attrs, tail = _group(tail)
-    if not tail.startswith(":"):
-        raise ValueError(f"invalid MLIR operation suffix: {tail}")
-    inputs, outputs = _group(tail[1:].lstrip())
-    if not outputs.startswith("-> "):
-        raise ValueError(f"missing result types in {tail}")
-    results, where = _location(outputs[3:])
-    types = type_list(inputs), type_list(results)
-    if len(head.args) != len(types[0]) or len(head.res) != len(types[1]):
-        raise ValueError(f"unsupported signature {tail}")
-    props = ", ".join(filter(None, (head.props, attrs)))
+def _tree(row, strings, op_type, parent):
+    """The operation of a row of the reader, whose strings are numbers into ``strings``."""
+    name, res, args, props, attrs, inputs, outputs, succs, where, rows = row
+    text = strings.__getitem__
+    own, extra = text(props), text(attrs)
+    regions = []
+    for blocks in rows:
+        region = []
+        for label, names, types, places, ops in blocks:
+            names = list(map(text, names))
+            block = Block(
+                text(label),
+                list(zip(names, map(text, types))),
+                arg_locs=dict(zip(names, map(text, places))),
+            )
+            block.ops = [_tree(op, strings, op_type, block) for op in ops]
+            region.append(block)
+        regions.append(region)
     return op_type(
-        head.name,
-        head.res,
-        head.args,
-        props,
+        text(name),
+        list(map(text, res)),
+        list(map(text, args)),
+        f"{own}, {extra}" if own and extra else own or extra,
         regions,
-        types=types,
+        types=(list(map(text, inputs)), list(map(text, outputs))),
         parent=parent,
-        succs=head.succs,
-        where=where,
-        attrs=attrs,
+        succs=list(map(text, succs)),
+        where=text(where),
+        attrs=extra,
     )
 
 
-def parse(text, *, op_type=Op):
-    """Import one generic-form operation. The caller supplies already verified assembly."""
-    stack, top = [], None
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith(("//", "#")):
-            continue
-        if top is not None:
-            raise ValueError("multiple top-level operations")
-        if line.startswith(("^", "}")):
-            if not stack:
-                raise ValueError(f"unexpected MLIR syntax {line}")
-            head, regions = stack[-1]
-            if line.startswith("^"):
-                regions[-1].append(_block(line))
-                continue
-            if line == "}, {":
-                regions.append([])
-                continue
-            if not line.startswith("})"):
-                raise ValueError(f"invalid region end {line}")
-            stack.pop()
-            rest = line[2:].strip()
-        else:
-            head = parse_head(line)
-            regions, rest = [], head.rest
-            if rest == "({":
-                stack.append((head, [[]]))
-                continue
-        parent = None
-        if stack:
-            blocks = stack[-1][1][-1]
-            if not blocks:
-                blocks.append(Block())
-            parent = blocks[-1]
-        op = _finish(op_type, head, regions, rest, parent)
-        if parent is None:
-            top = op
-        else:
-            parent.ops.append(op)
-    if stack:
-        raise ValueError("unclosed MLIR region")
-    if top is None:
-        raise ValueError("empty MLIR input")
-    return top
+def parse(text, *, op_type=Op, unregistered=True, **options):
+    """Read the one top-level operation of ``text``, in generic or custom form.
+
+    The options are those of :func:`llvm_irbridge.reader.read`.
+    """
+    return _tree(*read(text, unregistered=unregistered, **options), op_type, None)
 
 
 def generic(op):

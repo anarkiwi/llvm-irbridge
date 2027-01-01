@@ -1,10 +1,15 @@
 # Generic MLIR operations
 
-Use `llvm_irbridge.ir.parse` on one operation printed by `mlir-opt` with
-`llvm_irbridge.PRINT`. These options keep locations inline and integer elements
-explicit. The parser reads the printer's line layout, including multiple regions
-and blocks. Keep verification, dialect-specific checks and any processing of
-custom syntax in the caller.
+`llvm_irbridge.ir.parse` reads one top-level operation with MLIR's own parser,
+in generic or custom form, through [the reader](toolchains.md#the-reader). Text
+MLIR rejects raises `reader.ReadError`, a `ValueError` holding its diagnostics.
+Values and blocks get the names MLIR prints, such as `%0`, `%arg0` and `bb1`,
+and attribute dictionaries its order.
+
+Operations of unknown dialects are read unless `unregistered=False`.
+`verify=False` skips the verifier. `pipeline="builtin.module(canonicalize,cse)"`
+first runs MLIR's general transformation passes. Use `mlir-opt` for passes of a
+dialect or a plugin.
 
 ```python
 from llvm_irbridge import ir
@@ -17,9 +22,8 @@ text = ir.generic(op)
 
 ## Reading and editing
 
-- `parse_head(line)` returns an operation's name, results, arguments, property
-  dictionary text, successor labels and remaining suffix. `type_list(text)`
-  splits top-level commas while respecting nested delimiters and quoted strings.
+- `type_list(text)` splits top-level commas while respecting nested delimiters
+  and quoted strings.
 - `Op.regions` contains lists of blocks. Empty regions contain zero blocks.
   Each block has `(name, type)` arguments, an optional location per argument in
   `arg_locs`, and ordered `ops`. An operation's `parent` is its block.

@@ -17,6 +17,17 @@ Pass a command prefix such as `("docker", "run", "--rm", "-i", "--network=none",
 
 Use `execute(argv, data, timeout=120, cwd=None)` to run an individual process. Input and output can be text or bytes. Nonzero exits raise `subprocess.CalledProcessError` with both streams. `pipeline(stages)` constructs a quoted bash command with pipefail for streaming stages. `split_input(argv, modules)` batches independent modules and returns the ordered results and total execution time in nanoseconds. `lower_c(paths, flags)` compiles one or more C files to textual LLVM IR using Clang and llvm-link.
 
+## The reader
+
+`irbridge-read` holds MLIR's parser. Build it once per LLVM installation with a C++17 compiler and LLVM's `llvm-N-dev` and `libmlir-N-dev` packages:
+
+```sh
+script=$(python -c 'from llvm_irbridge.reader import BUILD; print(BUILD)')
+LLVM_CONFIG=llvm-config-22 sh "$script" /usr/local/bin/irbridge-read
+```
+
+It is found on PATH, or at the path in `IRBRIDGE_READ`. Each Python process starts one on first use and keeps it for later requests. `ir.parse(text, prefix=...)` runs it under a command prefix, such as a container's.
+
 ## Native clients
 
 ```sh
