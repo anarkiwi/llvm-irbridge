@@ -34,15 +34,23 @@ COPY tests tests
 RUN /venv/bin/python -m build --no-isolation --outdir /dist \
     && /venv/bin/pip install --no-deps --force-reinstall /dist/*.whl
 
+FROM base AS bare
+WORKDIR /src
+COPY --from=build /dist /dist
+COPY pyproject.toml tools/bare_imports.py ./
+RUN pip install --no-cache-dir /dist/*.whl && pip check && python bare_imports.py > /bare.txt
+
 FROM tools AS test
 ENV PATH="/venv/bin:${PATH}" OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 COPY --from=build /venv /venv
 COPY --from=build /dist /dist
+COPY --from=bare /bare.txt /bare.txt
 COPY --from=reader /irbridge-read /usr/local/bin/
 WORKDIR /src
 COPY pyproject.toml .
 COPY llvm_irbridge llvm_irbridge
 COPY tests tests
+COPY tools tools
 WORKDIR /checks
 COPY pyproject.toml .
 COPY tests tests
