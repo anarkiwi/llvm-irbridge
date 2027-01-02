@@ -36,8 +36,13 @@ jobs:
           cache-to: type=gha,scope=irbridge-${{ matrix.python }},mode=max
       - name: Check formatting and lint
         run: |
-          docker run --rm --network none -w /src "$IMAGE" black --check llvm_irbridge tests
-          docker run --rm --network none -w /src "$IMAGE" pylint llvm_irbridge tests
+          docker run --rm --network none -w /src "$IMAGE" black --check llvm_irbridge tests tools
+          docker run --rm --network none -w /src "$IMAGE" pylint llvm_irbridge tests tools
+      - name: Check boundaries and dependencies
+        run: |
+          docker run --rm --network none -w /src "$IMAGE" lint-imports
+          docker run --rm --network none -w /src "$IMAGE" deptry llvm_irbridge
+          git ls-files | docker run --rm -i --network none -v "$PWD:/repo:ro" -w /repo "$IMAGE" python tools/manifests.py
       - name: Check duplicate behaviour
         run: docker run --rm --network none -w /src "$IMAGE" pysayme check --behaviour
       - name: Test installed wheel

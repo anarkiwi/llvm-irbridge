@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llvm-irbridge"
-version = "0.3.1"
+version = "0.3.2"
 description = "Read, transform and verify MLIR and run matched LLVM toolchains"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -27,12 +27,15 @@ Repository = "https://github.com/anarkiwi/llvm-irbridge"
 dev = [
     "black",
     "build",
+    "deptry",
+    "import-linter",
     "pylint",
     "pysayme>=0.17",
     "pytest",
     "pytest-cov",
     "pytest-timeout",
     "pytest-xdist",
+    "pyyaml",
 ]
 
 [tool.setuptools]
@@ -72,7 +75,36 @@ disable = [
 ]
 
 [tool.pysayme]
-roots = ["llvm_irbridge", "tests"]
+roots = ["llvm_irbridge", "tests", "tools"]
 strict-roots = true
 strict-reasons = true
 behaviour = true
+
+[tool.importlinter]
+root_package = "llvm_irbridge"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "The bridge depends on no Deity Informant package"
+type = "forbidden"
+source_modules = ["llvm_irbridge"]
+forbidden_modules = [
+    "deity_informant",
+    "deity_informant_6502",
+    "deity_informant_68000",
+    "deity_informant_6809",
+    "deity_informant_analysis",
+    "deity_informant_emitc",
+    "deity_informant_evidence",
+    "deity_informant_ir",
+    "deity_informant_memory",
+    "deity_informant_z80",
+    "deity_informant_zcode",
+    "deity_informant_zil",
+    "dezorkify",
+]
+
+[tool.deptry]
+optional_dependencies_dev_groups = ["dev"]
+
+[tool.boundaries.extras]
