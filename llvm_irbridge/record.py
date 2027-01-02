@@ -34,6 +34,8 @@ def pipeline(stages):
 
 
 _ACTIVE = ContextVar("irbridge_recording", default=None)
+_SWAP = ContextVar("irbridge_substitution", default=None)
+PASSES = ("--pass-pipeline=", "-passes=")
 _NATIVE = {
     "mlir-opt": ("--mlir-timing", "--mlir-print-ir-after-all"),
     "opt": ("-time-passes", "-print-after-all"),
@@ -100,17 +102,68 @@ def record(directory, *, native=False, flags=None):
         _ACTIVE.reset(token)
 
 
+@dataclass
+class _Substitution:
+    stage: Path
+    arguments: tuple
+    calls: count
+    observed: dict
+
+    def apply(self, argv, data):
+        """Replace the passes of the call numbered like the recorded stage."""
+        if next(self.calls) != int(self.stage.name):
+            return argv, False
+        info = json.loads((self.stage / "command.json").read_text())
+        source = (self.stage / "input").read_bytes()
+        if list(argv) != info["argv"] or source != (data.encode() if info["text"] else data):
+            raise ValueError("recorded stage changed, record again")
+        kept = [arg for arg in argv if not str(arg).startswith(PASSES)]
+        if len(kept) == len(argv):
+            raise ValueError("recorded stage runs no pass pipeline")
+        at = next(i for i, arg in enumerate(argv) if str(arg).startswith(PASSES))
+        return [*kept[:at], *self.arguments, *kept[at:]], True
+
+
+@contextmanager
+def substitute(stage, passes, major=None):
+    """Rerun a recorded sequence of calls with other passes at one recorded stage.
+
+    The call numbered like ``stage`` must repeat the recorded command and input.
+    The mapping yielded receives its new ``output``.
+    """
+    swap = _Substitution(Path(stage), tuple(passes.arguments(major)), count(), {})
+    token = _SWAP.set(swap)
+    try:
+        yield swap.observed
+    finally:
+        _SWAP.reset(token)
+    if "output" not in swap.observed:
+        raise ValueError("the calls did not reach the recorded stage")
+
+
+def watched():
+    """Whether calls are being recorded or substituted, so each must be its own process."""
+    return _ACTIVE.get() is not None or _SWAP.get() is not None
+
+
 def invoke(prefix, argv, data="", **options):
     """Run a logical tool, preserving its prefix separately when recording."""
+    swap, chosen = _SWAP.get(), False
+    if swap is not None:
+        argv, chosen = swap.apply(argv, data)
     capture = _ACTIVE.get()
     if capture is None:
-        return execute([*prefix, *argv], data, **options)
-    return capture.run(prefix, argv, data, options)
+        result = execute([*prefix, *argv], data, **options)
+    else:
+        result = capture.run(prefix, argv, data, options)
+    if chosen:
+        swap.observed["output"] = result.stdout
+    return result
 
 
 def stream(prefix, stages, data, **options):
     """Stream a compiler pipe or materialize its individual stages for recording."""
-    if _ACTIVE.get() is None:
+    if not watched():
         return execute([*prefix, *pipeline(stages)], data, **options).stdout
     for argv in stages:
         data = invoke(prefix, argv, data, **options).stdout

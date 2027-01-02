@@ -10,7 +10,9 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
-from .record import execute, invoke, pipeline
+from .reader import READER
+from .record import execute, invoke, pipeline, watched
+from .record import stream as _stream
 
 __all__ = [
     "Toolchain",
@@ -23,6 +25,7 @@ __all__ = [
     "lower_c",
 ]
 
+ALLOW = "--allow-unregistered-dialect"
 PRINT = (
     "--mlir-print-op-generic",
     "--mlir-print-debuginfo",
@@ -153,12 +156,56 @@ class Toolchain:
         cmd = self.command(tool, *args)
         return invoke(self.prefix, cmd[len(self.prefix) :], data, **options)
 
-    def read(self, text, *, passes=(), op_type=None, **options):
-        """Run verification and optional passes, then read verified generic assembly."""
+    def _expand(self, args):
+        for arg in args:
+            if isinstance(arg, (str, os.PathLike)):
+                yield arg
+            else:
+                yield from arg.arguments(self.major)
+
+    def stream(self, stages, data="", **options):
+        """Pipe data through stages, each a pipeline or a tool name with its arguments.
+
+        A pipeline among the arguments of a stage stands for its own arguments.
+        """
+        commands = []
+        for stage in stages:
+            tool, *args = (stage.tool, stage) if hasattr(stage, "arguments") else stage
+            commands.append(self.command(tool, *self._expand(args))[len(self.prefix) :])
+        return _stream(self.prefix, commands, data, **options)
+
+    @property
+    def _reading(self):
+        """The prefix of the reader: none when one is named or installed here."""
+        local = os.environ.get("IRBRIDGE_READ") or shutil.which(READER)
+        return () if local else self.prefix
+
+    def read(self, text, passes=(), *, unregistered=False, op_type=None, **options):
+        """Verify MLIR, run an optional pipeline and read the module it leaves.
+
+        The reader runs a pipeline itself. ``mlir-opt`` runs it when plugins are
+        loaded, when calls are recorded or substituted, and for verbatim flags
+        as ``passes`` or the process ``options`` of :meth:`run`.
+        """
         from . import ir  # pylint: disable=import-outside-toplevel
 
-        result = self.run("mlir-opt", [*passes, *PRINT], text, **options)
-        return ir.parse(result.stdout, op_type=op_type or ir.Op)
+        flags = not hasattr(passes, "arguments")
+        if not flags and passes.tool != "mlir-opt":
+            raise ValueError("expected an MLIR pipeline")
+        kind = op_type or ir.Op
+        if not (flags and passes or options or self.plugins or watched()):
+            return ir.parse(
+                text,
+                op_type=kind,
+                prefix=self._reading,
+                module=True,
+                unregistered=unregistered,
+                pipeline=None if flags else passes.render(self.major),
+            )
+        args = [*self._expand(passes if flags else [passes])]
+        args += [*([ALLOW] if unregistered else ()), *PRINT]
+        result = self.run("mlir-opt", args, text, **options)
+        return ir.parse(result.stdout, op_type=kind, prefix=self._reading)
 
     def manifest(self):
         """A JSON-compatible identifier for a resolved toolchain and its plugins."""

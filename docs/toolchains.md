@@ -3,19 +3,23 @@
 Use one resolved installation for a related group of stages. Resolution checks the major version of each requested binary. A directory selects exact unversioned tools under that path. Otherwise a requested major prefers version-suffixed executables on PATH. A mapping of logical tool names to absolute paths selects individual binaries.
 
 ```python
-from llvm_irbridge import Toolchain, gvn, pass_pipeline
+from llvm_irbridge import GVN, LLVM, MLIR, Toolchain
 
-chain = Toolchain.resolve(["mlir-opt", "opt"], major=22)
-passes = pass_pipeline(["canonicalize", "cse"])
-module = chain.read("func.func @f() { return }", passes=["--pass-pipeline=" + passes])
-options = gvn(chain.major, scalar_pre=False, load_pre=False, memdep=False)
-result = chain.run("opt", ["-S", "-passes=" + options], "define void @f() { ret void }")
-print(result.elapsed_ns, result.stdout)
+chain = Toolchain.resolve(["mlir-opt", "mlir-translate", "opt"], major=22)
+tidy = MLIR.module("canonicalize", "cse")
+module = chain.read("func.func @f() { return }", tidy)
+lower = MLIR.module("convert-func-to-llvm")
+scalar = LLVM.function(GVN.scalar_only())
+text = chain.stream([lower, ("mlir-translate", "--mlir-to-llvmir"), ("opt", "-S", scalar)], "func.func @f() { return }")
 ```
+
+A toolchain and [pipelines](passes.md) are the whole interface. `chain.read(text, pipeline)` verifies MLIR, runs the pipeline and returns [the module](ir.md). `unregistered=True` admits operations of unknown dialects. `chain.stream(stages, text)` pipes text through stages in one shell. A stage is a pipeline, or a tool name followed by its arguments, any of which can be a pipeline. `chain.run(tool, args, text)` runs one tool and returns the completed process with `elapsed_ns`.
+
+The reader runs the pipeline of `read` in its own process, which stays up between calls. `mlir-opt` runs it instead when the toolchain loads plugins and while calls are [recorded or substituted](passes.md#recording-and-replay), so every stage is then a process of its own. Both give the same module.
 
 Pass a command prefix such as `("docker", "run", "--rm", "-i", "--network=none", image)` to resolve inside a container. Use an image digest for reproducible runs. No host paths are mounted implicitly. A prefix selects commands inside the image.
 
-Use `execute(argv, data, timeout=120, cwd=None)` to run an individual process. Input and output can be text or bytes. Nonzero exits raise `subprocess.CalledProcessError` with both streams. `pipeline(stages)` constructs a quoted bash command with pipefail for streaming stages. `split_input(argv, modules)` batches independent modules and returns the ordered results and total execution time in nanoseconds. `lower_c(paths, flags)` compiles one or more C files to textual LLVM IR using Clang and llvm-link.
+Below the toolchain, `execute(argv, data, timeout=120, cwd=None)` runs an individual process that is not a compiler tool. Input and output can be text or bytes. Nonzero exits raise `subprocess.CalledProcessError` with both streams. `pipeline(stages)` constructs a quoted bash command with pipefail for streaming stages. `split_input(argv, modules)` batches independent modules and returns the ordered results and total execution time in nanoseconds. `lower_c(paths, flags)` compiles one or more C files to textual LLVM IR using Clang and llvm-link.
 
 ## The reader
 

@@ -9,8 +9,8 @@ and attribute dictionaries its order.
 `module=True` puts operations outside a module in one, as `mlir-opt` does.
 All of MLIR's dialects are known. Operations of others are read unless `unregistered=False`.
 `verify=False` skips the verifier. `pipeline="builtin.module(canonicalize,cse)"`
-first runs MLIR's general transformation passes. Use `mlir-opt` for passes of a
-dialect or a plugin.
+first runs any of MLIR's registered passes. Use `Toolchain.read` to run
+pipelines: it also serves the passes of a plugin.
 
 ```python
 from llvm_irbridge import ir

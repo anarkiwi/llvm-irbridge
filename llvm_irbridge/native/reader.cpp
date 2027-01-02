@@ -6,10 +6,10 @@
 #include "mlir/IR/Verifier.h"
 #include "mlir/InitAllDialects.h"
 #include "mlir/InitAllExtensions.h"
+#include "mlir/InitAllPasses.h"
 #include "mlir/Parser/Parser.h"
 #include "mlir/Pass/PassManager.h"
 #include "mlir/Pass/PassRegistry.h"
-#include "mlir/Transforms/Passes.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/JSON.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -177,7 +177,7 @@ bool answer(const llvm::json::Object &Request, std::string Text,
   bool Added = !llvm::hasSingleElement(Top) || !isa<ModuleOp>(Top.front());
   bool Wrapped = Added && !Implicit;
   if (Added) {
-    Module = ModuleOp::create(UnknownLoc::get(&Context));
+    Module = ModuleOp::create(FileLineColLoc::get(&Context, "<stdin>", 0, 0));
     auto &Body = Module->getBody()->getOperations();
     Body.splice(Body.end(), Top.getOperations());
     if (Implicit && Config.shouldVerifyAfterParse() && failed(verify(*Module)))
@@ -208,7 +208,7 @@ int main() {
   DialectRegistry Registry;
   registerAllDialects(Registry);
   registerAllExtensions(Registry);
-  registerTransformsPasses();
+  registerAllPasses();
   std::ios::sync_with_stdio(false);
   for (std::string Line; std::getline(std::cin, Line);) {
     auto Request = llvm::json::parse(Line);
