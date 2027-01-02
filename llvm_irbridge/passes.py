@@ -63,6 +63,34 @@ class GVN:
         return gvn(major, scalar_pre=self.scalar_pre, load_pre=self.load_pre, memdep=memdep)
 
 
+_OPEN, _CLOSE = "([{<", ")]}>"
+_FLAGS = {"--pass-pipeline=": "mlir-opt", "-passes=": "opt"}
+
+
+def _split(text):
+    """The parts of ``text`` between its commas outside every bracket."""
+    depth, start = 0, 0
+    for at, char in enumerate(text):
+        depth += (char in _OPEN) - (char in _CLOSE)
+        if char == "," and not depth:
+            yield text[start:at]
+            start = at + 1
+    if text:
+        yield text[start:]
+
+
+def _nested(tool, text):
+    anchor, opened, _ = text.partition("(")
+    if (
+        not opened
+        or not text.endswith(")")
+        or not anchor.replace(".", "").replace("-", "").isalnum()
+    ):
+        return text
+    body = text[len(anchor) + 1 : -1]
+    return Pipeline(tool, anchor, tuple(_nested(tool, part) for part in _split(body)))
+
+
 @dataclass(frozen=True)
 class Pipeline:
     """An ordered pass manager, optionally nested at an operation or IR unit."""
@@ -70,6 +98,25 @@ class Pipeline:
     tool: str
     anchor: str
     steps: tuple
+
+    @classmethod
+    def parse(cls, tool, text):
+        """Read native pipeline text: each nested manager a pipeline, each pass verbatim."""
+        if tool == "opt":
+            return cls(tool, "", tuple(_nested(tool, part) for part in _split(text)))
+        found = _nested(tool, text)
+        if isinstance(found, str):
+            raise ValueError("expected an anchored MLIR pipeline")
+        return found
+
+    @classmethod
+    def of(cls, argv):
+        """The pipeline among the arguments of a compiler command, or None."""
+        for arg in map(str, argv):
+            for flag, tool in _FLAGS.items():
+                if arg.startswith(flag):
+                    return cls.parse(tool, arg.removeprefix(flag))
+        return None
 
     def compile(self, major):
         """Return native pipeline text and the process options it also requires."""
@@ -103,8 +150,7 @@ class Pipeline:
         return tuple("--" + step for step in self.steps)
 
     def _flag(self, text):
-        option = "--pass-pipeline=" if self.tool == "mlir-opt" else "-passes="
-        return option + text
+        return next(flag for flag, tool in _FLAGS.items() if tool == self.tool) + text
 
     def flag(self, major=None):
         return self._flag(self.render(major))
@@ -124,6 +170,10 @@ class Pipeline:
 
     def run(self, toolchain, data, *, args=(), **options):
         return toolchain.run(self.tool, [*self.arguments(toolchain.major), *args], data, **options)
+
+    def read(self, toolchain, text, **options):
+        """Run on MLIR ``text`` and read the module, as :meth:`Toolchain.read` does."""
+        return toolchain.read(text, self, **options)
 
     def validate(self, toolchain, sample=None):
         """Execute the pipeline on a minimal or caller-supplied witness."""
